@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: aerobrawl
+    runtime: node
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/transport
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
