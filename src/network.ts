@@ -1,5 +1,8 @@
+import { Relay } from './relay'
 import { Room, roomCode, clockwork } from '../shared/room.js'
 export class Link {
+  private relay: Relay
+  private fallback: any
   private peer: any
   private channel: any
   private timer: any
@@ -23,6 +26,7 @@ export class Link {
     if (this.stopped || !m || typeof m !== 'object') return
     if (m.type === 'error') return this.error(String(m.message))
     if (m.type === 'lobby') {
+      clearTimeout(this.fallback)
       clearTimeout(this.deadline)
       this.ready = true
     }
@@ -35,12 +39,15 @@ export class Link {
   send(m: any) {
     if (this.stopped) return
     if (this.room) this.room.receive(this.pid, m)
+    else if (this.relay) this.relay.send(m)
     else if (this.channel instanceof WebSocket) {
       if (this.channel.readyState === 1) this.channel.send(JSON.stringify(m))
     } else if (this.channel?.open) this.channel.send(m)
   }
   close() {
     this.stopped = true
+    clearTimeout(this.fallback)
+    this.relay?.close()
     clearTimeout(this.deadline)
     clearInterval(this.timer)
     this.channel?.close()
@@ -48,12 +55,12 @@ export class Link {
   }
   async open(request: any) {
     this.deadline = setTimeout(() => this.error('Connection timed out. Check the code or network.'), 18000)
-    const socket = await fetch('/api/transport', { signal: AbortSignal.timeout(3000) })
+    const transport = await fetch('/api/transport', { signal: AbortSignal.timeout(3000) })
       .then((r) => r.json())
-      .then((m) => m.transport === 'socket')
+      .then((m) => m.transport)
       .catch(() => false)
     if (this.stopped) return
-    if (socket) {
+    if (transport === 'socket') {
       this.method = 'Dedicated server'
       const ws = (this.channel = new WebSocket(
         (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/live',
@@ -64,27 +71,59 @@ export class Link {
       ws.onerror = () => this.error('Could not reach the game server')
       return
     }
-    this.method = 'Direct connection'
-    const { Peer } = await import('peerjs')
-    if (this.stopped) return
+    const hybrid = transport === 'hybrid'
     const host = request.type === 'create',
       code = host ? roomCode() : request.code
     const key = 'aerobrawl-v1-' + code
-    const peer = (this.peer = host ? new Peer(key) : new Peer())
+    this.method = hybrid && host ? 'Direct + HTTPS' : 'Direct connection'
+    const fallback = () => {
+      if (this.ready || this.stopped || this.relay || host) return
+      this.method = 'HTTPS relay'
+      this.relay = new Relay(code, request, this.packet, this.error)
+      this.peer?.destroy()
+      this.relay.poll()
+    }
+    const startHost = () => {
+      if (this.stopped || this.ready) return
+      this.pid = this.room.join(request, (m) => {
+        const snapshot = structuredClone(m)
+        this.relay?.capture(snapshot)
+        this.packet(snapshot)
+      })
+      this.timer = clockwork(() => this.room.tick())
+      this.relay?.poll()
+    }
+    if (host) {
+      this.room = new Room(code, request)
+      if (hybrid) {
+        this.relay = new Relay(code, request, this.packet, this.error, this.room)
+        if (!(await this.relay.reserve())) return this.error('Room code taken. Create another room.')
+        startHost()
+      }
+    } else if (hybrid) {
+      this.fallback = setTimeout(fallback, 4600)
+    }
+    if (this.stopped) return
+    let peer
+    try {
+      const { Peer } = await import('peerjs')
+      peer = this.peer = host ? new Peer(key) : new Peer()
+    } catch {
+      if (!hybrid) this.error('Direct connections are unavailable')
+      else if (!host) fallback()
+      return
+    }
     peer.on('error', (e) => {
-      if (!host || !this.ready)
-        this.error(
-          e.type === 'peer-unavailable'
-            ? 'Room not found'
-            : 'Direct connection failed. Check network access.',
-        )
+      if (this.stopped || (host && this.ready)) return
+      if (hybrid && !host && !this.ready) return fallback()
+      if (!this.relay)
+        this.error(e.type === 'peer-unavailable' ? 'Room not found' : 'Unable to connect to the host.')
     })
     peer.on('open', () => {
-      if (this.stopped || this.ready) return
+      if (this.stopped || (!host && this.relay)) return
       if (host) {
-        const room = (this.room = new Room(code, request))
-        this.pid = room.join(request, (m) => this.packet(structuredClone(m)))
-        this.timer = clockwork(() => room.tick())
+        if (!this.ready) startHost()
+        const room = this.room
         peer.on('connection', (conn) => {
           let id = null
           const limit = setTimeout(() => {
@@ -104,10 +143,20 @@ export class Link {
         })
       } else {
         const c = (this.channel = peer.connect(key, { reliable: true }))
-        c.on('open', () => c.send(request))
-        c.on('data', this.packet)
-        c.on('close', () => this.error('The host left the room'))
-        c.on('error', () => this.error('Connection interrupted'))
+        c.on('open', () => {
+          if (!this.relay) c.send(request)
+        })
+        c.on('data', (m) => {
+          if (!this.relay) this.packet(m)
+        })
+        c.on('close', () => {
+          if (hybrid && !this.ready) return fallback()
+          if (!this.relay) this.error('The host left the room')
+        })
+        c.on('error', () => {
+          if (hybrid && !this.ready) return fallback()
+          if (!this.relay) this.error('Connection interrupted')
+        })
       }
     })
   }

@@ -562,7 +562,7 @@ function frame(now) {
   allEvents = []
   if (!paused) throttle(p)
   if (connection && tickTime && !s.result) {
-    const t = clamp((now - tickTime) / 1000, 0, 0.065)
+    const t = clamp((now - tickTime) / 1000, 0, connection.method === 'HTTPS relay' ? 0.28 : 0.065)
     const visual = {
       ...s,
       planes: s.planes.map((a) =>

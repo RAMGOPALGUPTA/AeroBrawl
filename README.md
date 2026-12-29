@@ -50,6 +50,7 @@ Production serves the built client and WebSocket endpoint from one Node process.
 ## Hosting and multiplayer
 
 - On the included Node host, the client discovers /api/transport and connects to /live. The server ticks at 60 Hz and broadcasts snapshots at 20 Hz. Clients submit controls. A single process holds all rooms in memory. Configure TLS and WebSocket upgrades for internet deployment and keep all players in the same process.
+- The public AeroBrawl link uses a host-run simulation. It tries a direct WebRTC connection first and falls back to an HTTPS relay for guests unable to connect directly. The relay stores room state, pilot callsigns and latest control inputs in temporary database rows. Inactive rows expire from matchmaking within 17 seconds and are cleaned up when new rooms are created. The relay is slower than direct play. Keep the host tab active.
 - On static hosting, serve dist at the domain root over HTTPS. The static build uses PeerJS signaling and WebRTC data channels. The host's browser runs the match. Peers may expose their network addresses to each other. Share codes only with trusted players. The host must keep the tab open and active. Networks that block direct connectivity or the signaling service may fail to join. Use the Node host for those networks.
 - Career history, settings, and equipment live in local browser storage. There are no cloud accounts, payment processing, persistent servers, ranked matchmaking or anti-cheat guarantees.
 
@@ -64,8 +65,9 @@ The six seeded terrain variants use ridged noise, thermal erosion, carved channe
 - shared/world.js contains the airframe catalog, kits, maps and seeded terrain.
 - shared/sim.js owns flight, combat, AI, supplies and objectives.
 - shared/room.js and server.mjs manage the room lifecycle and networking.
+- src/network.ts and src/relay.ts handle connections. edge/ and drizzle/ provide the optional hosted relay and its schema.
 - src/parts.ts, src/view.ts, src/sky.ts and src/software.ts build and render the world.
 - src/main.ts, src/menu.ts, src/audio.ts and src/hud.ts handle the player experience.
-- tests covers procedural terrain, aircraft, takeoff, landing, combat, mission outcomes and a two-client WebSocket session.
+- tests covers procedural terrain, aircraft, takeoff, landing, combat, mission outcomes and a two-client WebSocket session and HTTPS relay ownership.
 
 Third-party notices are in [public/third-party-notices.txt](public/third-party-notices.txt).

@@ -369,7 +369,7 @@ export function friends() {
         : btn('create', 'Create room', 'main full', 'Users')) +
       '<div class="or">OR</div><div class="actions"><input id="code" autocomplete="off" placeholder="Room code" maxlength="6">' +
       btn('join', 'Join', 'ghost', 'Globe') +
-      '</div><p class="note">Hosted rooms connect directly between pilots. Share the code with people you trust. Keep the host tab open.</p>',
+      '</div><p class="note">Direct rooms may share network addresses. A relay can carry game data if needed. Invite trusted pilots and keep the host tab open.</p>',
   )
 }
 export function lobby(room, method) {
